@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Doppelansicht – Belegung.org (Full‑HD)</title>
+  <style>
+    :root {
+      --bg: #000;
+      --fg: #fff;
+      --gap: 8px;              /* Abstand zwischen den Ansichten */
+      --topbar: 48px;          /* Höhe der oberen Leiste (Wochentag) */
+      --header1-crop: 80px;    /* oberen Bereich der 1. Seite ausblenden (Pixel) */
+      --header2-crop: 80px;    /* oberen Bereich der 2. Seite ausblenden (Pixel) */
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%;
+      background: var(--bg); color: var(--fg);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial;
+      overflow: hidden; /* keine Scrollleisten */
+    }
+    /* Obere Leiste mit Wochentag + Buttons */
+    .topbar {
+      position: fixed; inset: 0 0 auto 0; height: var(--topbar);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 14px; gap: 10px;
+      background: rgba(0,0,0,.75);
+      border-bottom: 1px solid rgba(255,255,255,.08);
+      -webkit-backdrop-filter: blur(6px);
+      backdrop-filter: blur(6px);
+      z-index: 20; user-select: none;
+      font-size: 16px; font-weight: 700;
+    }
+    .weekday { letter-spacing: .3px; }
+    .actions { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+    .btn {
+      appearance: none; border: 0; cursor: pointer;
+      padding: 6px 10px; border-radius: 10px;
+      background: rgba(255,255,255,.1); color: var(--fg);
+      font-size: 12px;
+    }
+    /* Layout: zwei Hälften untereinander – optimal für 1920×1080, responsive */
+    .layout {
+      position: absolute;
+      top: var(--topbar); left: 0; right: 0; bottom: 0;
+      padding: var(--gap);
+      display: grid; gap: var(--gap);
+      grid-template-rows: 1fr 1fr; /* zwei gleich hohe Reihen */
+    }
+    .pane {
+      position: relative; overflow: hidden;
+      border-radius: var(--radius);
+      background: #111;
+      outline: 1px solid rgba(255,255,255,.06);
+    }
+    /* Iframes leicht höher als Pane, damit Cropping durch translate sauber wirkt */
+    .frame {
+      position: absolute; inset: 0;
+      width: 100%; height: calc(100% + 300px);
+      border: 0;
+      transform: translateY(0);
+      will-change: transform;
+      background: #111;
+    }
+    .pane1 .frame { transform: translateY(calc(-1 * var(--header1-crop))); }
+    .pane2 .frame { transform: translateY(calc(-1 * var(--header2-crop))); }
+    /* kleine Labels (optional) */
+    .label {
+      position: absolute; right: 10px; bottom: 10px; z-index: 2;
+      font-size: 11px; opacity: .7; background: rgba(0,0,0,.4);
+      padding: 4px 8px; border-radius: 8px;
+    }
+    /* Vollbild-Overlay zur Adressleisten-Ausblendung (Benutzer-Geste nötig) */
+    .overlay {
+      position: fixed; inset: 0; z-index: 30;
+      background: radial-gradient(1200px 600px at 50% -20%, rgba(255,255,255,.08), rgba(0,0,0,.9));
+      display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 16px;
+      text-align: center; padding: 24px;
+    }
+    .overlay h1 { margin: 0; font-size: 22px; }
+    .overlay p { margin: 0; opacity: .8; }
+    .overlay .btn { font-size: 14px; padding: 10px 14px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="weekday" id="weekday">–</div>
+    <div class="actions">
+      <button class="btn" id="minus1" title="Header 1 weniger abschneiden">1 −</button>
+      <button class="btn" id="plus1"  title="Header 1 mehr abschneiden">1 +</button>
+      <button class="btn" id="minus2" title="Header 2 weniger abschneiden">2 −</button>
+      <button class="btn" id="plus2"  title="Header 2 mehr abschneiden">2 +</button>
+      <button class="btn" id="resetCrop" title="Beschnitt zurücksetzen">Reset</button>
+      <button class="btn" id="reloadBtn" title="Beide Ansichten neu laden">Neu laden</button>
+      <button class="btn" id="fullscreenBtn" title="Vollbild umschalten">Vollbild</button>
+    </div>
+  </div>
+
+  <main class="layout">
+    <section class="pane pane1">
+      <iframe id="frame1" class="frame" title="Ansicht 1"></iframe>
+      <div class="label">Ansicht 1</div>
+    </section>
+    <section class="pane pane2">
+      <iframe id="frame2" class="frame" title="Ansicht 2"></iframe>
+      <div class="label">Ansicht 2</div>
+    </section>
+  </main>
+
+  <!-- Overlay für Start im Vollbild (versteckt sich nach Klick) -->
+  <div class="overlay" id="overlay">
+    <h1>Doppelansicht bereit für Full‑HD</h1>
+    <p>Für eine saubere Anzeige ohne Adresszeile bitte im <strong>Vollbild</strong> starten.</p>
+    <div>
+      <button class="btn" id="startFullscreen">Vollbild starten</button>
+      <span style="font-size:12px; opacity:.7; margin-left:8px;">oder F11 drücken</span>
+    </div>
+  </div>
+
+  <script>
+    // =============================
+    // Konfiguration
+    // =============================
+    const URL_1 = "https://belegung.org/cgi-bin/belegung.pl?qr=52!1!296!";
+    const URL_2 = "https://belegung.org/cgi-bin/belegung.pl?qr=52!2!296!";
+    const RELOAD_EVERY_MS = 60 * 60 * 1000; // stündlich neu laden
+    const CROP_STEP = 10; // Schrittweite für +/− Buttons (px)
+
+    // =============================
+    // Hilfsfunktionen
+    // =============================
+    function withCacheBuster(url) {
+      const t = Date.now();
+      const sep = url.includes('?') ? '&' : '?';
+      return `${url}${sep}_=${t}`;
+    }
+    function setWeekdayGerman(el){
+      const formatter = new Intl.DateTimeFormat('de-DE', { weekday: 'long' });
+      const day = formatter.format(new Date());
+      el.textContent = day.charAt(0).toUpperCase() + day.slice(1);
+    }
+    function setCssVar(name, valuePx) {
+      document.documentElement.style.setProperty(name, valuePx + "px");
+    }
+    function getCssVarPx(name) {
+      const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      return parseInt(v.replace("px","")) || 0;
+    }
+    function saveCrop() {
+      const c1 = getCssVarPx("--header1-crop");
+      const c2 = getCssVarPx("--header2-crop");
+      localStorage.setItem("crop_v1", JSON.stringify({c1, c2}));
+    }
+    function loadCrop() {
+      try {
+        const o = JSON.parse(localStorage.getItem("crop_v1"));
+        if (o && Number.isFinite(o.c1)) setCssVar("--header1-crop", o.c1);
+        if (o && Number.isFinite(o.c2)) setCssVar("--header2-crop", o.c2);
+      } catch(e){}
+    }
+
+    // =============================
+    // Initialisierung
+    // =============================
+    const f1 = document.getElementById('frame1');
+    const f2 = document.getElementById('frame2');
+    f1.src = withCacheBuster(URL_1);
+    f2.src = withCacheBuster(URL_2);
+
+    // Wochentag anzeigen + jede Minute aktualisieren (falls Mitternacht)
+    setWeekdayGerman(document.getElementById('weekday'));
+    setInterval(() => setWeekdayGerman(document.getElementById('weekday')), 60_000);
+
+    // Cropping aus LocalStorage laden
+    loadCrop();
+
+    // Auto-Reload stündlich
+    setInterval(() => {
+      f1.src = withCacheBuster(URL_1);
+      f2.src = withCacheBuster(URL_2);
+    }, RELOAD_EVERY_MS);
+
+    // Buttons
+    document.getElementById('reloadBtn').addEventListener('click', ()=>{
+      f1.src = withCacheBuster(URL_1);
+      f2.src = withCacheBuster(URL_2);
+    });
+    document.getElementById('fullscreenBtn').addEventListener('click', ()=>{
+      const root = document.documentElement;
+      if (!document.fullscreenElement) root.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    });
+
+    // Crop-Buttons
+    document.getElementById('plus1').addEventListener('click', ()=>{
+      const v = getCssVarPx("--header1-crop") + CROP_STEP; setCssVar("--header1-crop", v); saveCrop();
+    });
+    document.getElementById('minus1').addEventListener('click', ()=>{
+      const v = Math.max(0, getCssVarPx("--header1-crop") - CROP_STEP); setCssVar("--header1-crop", v); saveCrop();
+    });
+    document.getElementById('plus2').addEventListener('click', ()=>{
+      const v = getCssVarPx("--header2-crop") + CROP_STEP; setCssVar("--header2-crop", v); saveCrop();
+    });
+    document.getElementById('minus2').addEventListener('click', ()=>{
+      const v = Math.max(0, getCssVarPx("--header2-crop") - CROP_STEP); setCssVar("--header2-crop", v); saveCrop();
+    });
+    document.getElementById('resetCrop').addEventListener('click', ()=>{
+      setCssVar("--header1-crop", 80); setCssVar("--header2-crop", 80); saveCrop();
+    });
+
+    // Overlay / Vollbildstart
+    const overlay = document.getElementById('overlay');
+    document.getElementById('startFullscreen').addEventListener('click', async ()=>{
+      try {
+        await document.documentElement.requestFullscreen();
+      } catch(e) {}
+      overlay.classList.add('hidden');
+    });
+
+    // Overlay automatisch ausblenden, wenn Benutzer bereits Vollbild aktiviert hat (z. B. F11)
+    document.addEventListener('fullscreenchange', ()=>{
+      if (document.fullscreenElement) overlay.classList.add('hidden');
+    });
+
+    // Hinweis zu X-Frame-Options/CSP
+    console.log('Hinweis: Wenn eine Zielseite das Einbetten verbietet (X-Frame-Options/CSP), muss sie das explizit erlauben.');
+  </script>
+</body>
+</html>
